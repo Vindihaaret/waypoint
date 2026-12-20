@@ -212,10 +212,10 @@ class Tray:
         self.cmon = Gio.File.new_for_path(str(settings.config_dir())).monitor_directory(Gio.FileMonitorFlags.NONE, None)
         self.cmon.connect("changed", lambda *a: self._queue_refresh())
         GLib.timeout_add_seconds(60, lambda: self.refresh() or True)  # «for 5 min siden» og neste tidspunkt
-        # Se etter nye versjoner kort etter oppstart og deretter hver sjette time (selve sjekken skjer høyst én
-        # gang i døgnet, se updater.maybe_update). Kjøres i en tråd, så menyen aldri henger.
-        GLib.timeout_add_seconds(120, lambda: self._update_check() and False)
-        GLib.timeout_add_seconds(6 * 3600, lambda: self._update_check() or True)
+        # Se etter nye versjoner kort etter oppstart (hvis brukeren vil det) og ellers hver time om brukerens
+        # intervall er nådd (updater.due). Kjøres i en tråd, så menyen aldri henger.
+        GLib.timeout_add_seconds(60, lambda: self._update_check(startup=True) and False)
+        GLib.timeout_add_seconds(3600, lambda: self._update_check() or True)
         self.refresh()
 
     def _queue_refresh(self):
@@ -229,13 +229,13 @@ class Tray:
                 return False
             GLib.timeout_add(500, run)
 
-    def _update_check(self):
+    def _update_check(self, startup: bool = False):
         import threading
 
         def work():
             try:
                 from . import updater
-                updater.maybe_update(log=lambda t: None)
+                updater.maybe_update(log=lambda t: None, startup=startup)
             except Exception:  # noqa: BLE001 – en feil i oppdateringen skal ikke stoppe ikonet
                 pass
         threading.Thread(target=work, daemon=True).start()

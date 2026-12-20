@@ -13,6 +13,8 @@ THEMES = [("system", N_("Følg systemet")), ("light", N_("Lyst")), ("dark", N_("
 WARN = [(0, N_("Aldri")), (3, N_("Etter 3 dager")), (7, N_("Etter en uke")), (14, N_("Etter to uker")),
         (30, N_("Etter en måned"))]
 CHECKS = [(7, N_("Hver uke")), (30, N_("Hver måned")), (0, N_("Aldri"))]
+UPDATE_INTERVALS = [("daily", N_("Hver dag")), ("weekly", N_("Hver uke")), ("monthly", N_("Hver måned")),
+                    ("never", N_("Aldri"))]
 SIZES = [("", N_("Ingen grense")), ("100M", "100 MB"), ("1G", "1 GB"), ("4G", "4 GB"), ("16G", "16 GB")]
 
 
@@ -439,18 +441,26 @@ class Preferences(Adw.PreferencesDialog):
         from . import __version__, updater
         g = Adw.PreferencesGroup(title=_("Oppdateringer"))
         check = Adw.SwitchRow(title=_("Se etter nye versjoner"), active=self.cfg["update_check"],
-                              subtitle=_("Én gang i døgnet, fra Waypoint sin side på GitHub"))
+                              subtitle=_("Fra Waypoint sin side på GitHub"))
+        on_start = Adw.SwitchRow(title=_("Ved oppstart"), active=self.cfg["update_on_start"],
+                                 subtitle=_("Når Waypoint eller statusfeltikonet starter"))
+        interval = combo(_("Automatisk sjekk"), UPDATE_INTERVALS, self.cfg["update_interval"],
+                         lambda v: settings.set("update_interval", v))
         install = Adw.SwitchRow(title=_("Installer oppdateringer automatisk"), active=self.cfg["update_auto"],
                                 subtitle=_("Ellers får du et varsel og kan oppdatere her"))
-        install.set_sensitive(self.cfg["update_check"])
+        subrows = (on_start, interval, install)
+        for r in subrows:
+            r.set_sensitive(self.cfg["update_check"])
 
         def check_changed(r, _p):
             settings.set("update_check", r.get_active())
-            install.set_sensitive(r.get_active())
+            for sub in subrows:
+                sub.set_sensitive(r.get_active())
         check.connect("notify::active", check_changed)
+        on_start.connect("notify::active", lambda r, _p: settings.set("update_on_start", r.get_active()))
         install.connect("notify::active", lambda r, _p: settings.set("update_auto", r.get_active()))
-        g.add(check)
-        g.add(install)
+        for r in (check, *subrows):
+            g.add(r)
 
         self.ver_row = Adw.ActionRow(title=_("Versjon {}").format(__version__), use_markup=False)
         self.ver_row.add_prefix(Gtk.Image(icon_name="software-update-available-symbolic"))

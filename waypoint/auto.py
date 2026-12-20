@@ -284,7 +284,7 @@ def run(force: bool = False, log=print, job_id: str | None = None, interactive: 
     try:
         return _run(force, log, job_id, interactive)
     finally:
-        if not force:  # timeren: se også etter nye versjoner av Waypoint (høyst én gang i døgnet)
+        if not force:  # timeren: se også etter nye versjoner av Waypoint (etter brukerens intervall)
             try:
                 from . import updater
                 updater.maybe_update(log)

@@ -1347,6 +1347,21 @@ class App(Adw.Application):
         if settings.get("tray") and not os.environ.get("WAYPOINT_SCREENSHOT"):
             tray.sync_autostart()
             tray.start()
+        if not os.environ.get("WAYPOINT_SCREENSHOT"):
+            GLib.timeout_add_seconds(5, self._startup_update_check)
+
+    def _startup_update_check(self):
+        """Ser etter en ny versjon når vinduet starter (Innstillinger → Generelt → «Ved oppstart»)."""
+        import threading
+
+        def work():
+            try:
+                from . import updater
+                updater.maybe_update(log=lambda t: None, startup=True)
+            except Exception:  # noqa: BLE001 – en feil i oppdateringen skal aldri stoppe vinduet
+                pass
+        threading.Thread(target=work, daemon=True).start()
+        return False
 
     def _window(self) -> Window:
         if not self.win:

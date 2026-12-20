@@ -75,8 +75,9 @@ your password. Waypoint needs Python 3.10.12+ (or 3.11.4+), PyGObject, GTK 4.12+
 libsecret, restic, gpg (for exported files), dconf (for GNOME settings) and GVfs with SMB, SFTP and FUSE (for a
 NAS).
 
-**Updates:** *Settings → General → Updates* installs new versions from the app, or run `./install.sh` again from a
-newer copy of the source.
+**Updates:** Waypoint looks for new versions when it starts and then every day, week or month, as you choose under
+*Settings → General → Updates* (both can be turned off). New versions are installed from there, automatically if
+you want, or run `./install.sh` again from a newer copy of the source.
 
 **Uninstall:** *Settings → General → Uninstall Waypoint*, or `waypoint uninstall` in a terminal. The app, its menu
 entry, the system tray icon, the automatic backups and the root-owned helper are removed (the helper needs the

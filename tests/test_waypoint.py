@@ -1489,6 +1489,42 @@ class UpdaterTests(unittest.TestCase):
                 updater.extract(self._tar(Path(d), "1.2.3", symlink), Path(d) / "x", "v1.2.3")
 
 
+class UpdateScheduleTests(unittest.TestCase):
+    """Når Waypoint ser etter nye versjoner: ved oppstart (hvis valgt) og etter brukerens intervall."""
+
+    def _status(self, hours_ago):
+        from datetime import datetime, timedelta
+        if hours_ago is None:
+            return {}
+        return {"update_checked": (datetime.now().astimezone() - timedelta(hours=hours_ago)).isoformat()}
+
+    def test_interval(self):
+        from waypoint import updater
+        cfg = {"update_check": True, "update_interval": "weekly"}
+        self.assertTrue(updater.due(cfg, self._status(None)))            # aldri sjekket
+        self.assertFalse(updater.due(cfg, self._status(48)))
+        self.assertTrue(updater.due(cfg, self._status(8 * 24)))
+        self.assertTrue(updater.due({"update_check": True}, self._status(25)))   # standard: hver dag
+        self.assertFalse(updater.due({"update_check": True, "update_interval": "never"}, self._status(1e5)))
+        self.assertFalse(updater.due({"update_check": False}, self._status(None)))
+
+    def test_startup(self):
+        from waypoint import updater
+        cfg = {"update_check": True, "update_on_start": True, "update_interval": "monthly"}
+        self.assertTrue(updater.due(cfg, self._status(1), startup=True))
+        self.assertFalse(updater.due(cfg, self._status(0.05), startup=True))   # nettopp sjekket (vindu + ikon)
+        off = {**cfg, "update_on_start": False}
+        self.assertFalse(updater.due(off, self._status(1), startup=True))     # da gjelder bare intervallet
+        self.assertFalse(updater.due({**cfg, "update_check": False}, self._status(None), startup=True))
+
+    def test_maybe_update_respects_due(self):
+        from waypoint import updater
+        with mock.patch.object(updater.settings, "load", return_value={"update_check": False}), \
+                mock.patch.object(updater, "check") as check:
+            self.assertIsNone(updater.maybe_update(log=lambda t: None, startup=True))
+            check.assert_not_called()
+
+
 class UpdateWhileBusyTests(unittest.TestCase):
     """H1: oppdateringen skal ikke bytte ut koden mens en sikkerhetskopi kjører."""
 

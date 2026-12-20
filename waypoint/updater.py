@@ -27,7 +27,8 @@ REPO = "Vindihaaret/waypoint"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 TARBALL = f"https://github.com/{REPO}/archive/refs/tags/{{tag}}.tar.gz"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
-CHECK_INTERVAL = 24 * 3600
+UPDATE_INTERVALS = {"daily": 24 * 3600, "weekly": 7 * 24 * 3600, "monthly": 30 * 24 * 3600, "never": None}
+STARTUP_GAP = 10 * 60   # vinduet og statusfeltikonet starter ofte samtidig: én sjekk holder
 
 
 class UpdateError(Exception):
@@ -210,16 +211,25 @@ def check(log=print) -> dict | None:
     return newer
 
 
-def maybe_update(log=print, force: bool = False) -> str | None:
-    """Kjøres jevnlig (timeren, statusfeltet, vinduet). Ser etter nye versjoner høyst én gang i døgnet, og
-    installerer dem hvis brukeren har valgt det. Returnerer taggen som ble installert, ellers None."""
+def due(cfg: dict, status: dict, startup: bool = False) -> bool:
+    """Er det tid for å se etter en ny versjon? Ved oppstart (hvis brukeren vil det) når forrige sjekk er mer enn
+    STARTUP_GAP siden, ellers etter brukerens intervall."""
+    if not cfg.get("update_check", True):
+        return False
+    ago = _ago(status.get("update_checked"))
+    if startup and cfg.get("update_on_start", True):
+        return ago >= STARTUP_GAP
+    interval = UPDATE_INTERVALS.get(cfg.get("update_interval"), UPDATE_INTERVALS["daily"])
+    return interval is not None and ago >= interval
+
+
+def maybe_update(log=print, force: bool = False, startup: bool = False) -> str | None:
+    """Kjøres ved oppstart (startup=True) og jevnlig (timeren, statusfeltet). Ser etter nye versjoner når due()
+    sier det, og installerer dem hvis brukeren har valgt det. Returnerer taggen som ble installert, ellers None."""
     from . import debuglog
     log = debuglog.tee(log, "update: ")
     cfg = settings.load()
-    if not force and not cfg.get("update_check", True):
-        return None
-    st = settings.read_status()
-    if not force and _ago(st.get("update_checked")) < CHECK_INTERVAL:
+    if not force and not due(cfg, settings.read_status(), startup):
         return None
     try:
         newer = check(log)

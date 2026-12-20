@@ -21,7 +21,9 @@ DEFAULTS = {
     "glow": True,              # svak blå glød i bakgrunnen (kan slås av for ekstra tydelighet)
     "tray": True,              # ikon i statusfeltet
     "autostart": True,         # start statusfeltikonet ved innlogging
-    "update_check": True,      # se etter nye versjoner (én gang i døgnet)
+    "update_check": True,      # se etter nye versjoner (hovedbryteren for de to under)
+    "update_on_start": True,   # når vinduet eller statusfeltikonet starter
+    "update_interval": "daily",  # daily, weekly, monthly, never (updater.UPDATE_INTERVALS)
     "update_auto": False,      # installer nye versjoner uten å spørre
     "encrypt_all": True,       # krypter hele eksportfilen
     # Sikkerhetskopioppgaver: [{"id", "name", "enabled", "interval": hourly|daily|weekly,
