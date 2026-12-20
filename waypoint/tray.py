@@ -322,7 +322,9 @@ class Tray:
         else:
             next_line = _("Neste: {}").format(_when(min(nexts).isoformat()) if nexts else "?")
         dot = DOT.get(worst)
-        if dot != self.state:
+        # Også første gang: uten prikk er dot None, det samme som startverdien, og da ble ikonet aldri tegnet –
+        # GNOME viste et reserveikon til første kopi startet.
+        if dot != self.state or not self.pixmap:
             self.state = dot
             self.pixmap = [render_icon(22, dot), render_icon(44, dot)]
             self._emit("NewIcon")
