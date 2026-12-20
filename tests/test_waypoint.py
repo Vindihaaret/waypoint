@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1523,6 +1524,79 @@ class UpdateScheduleTests(unittest.TestCase):
                 mock.patch.object(updater, "check") as check:
             self.assertIsNone(updater.maybe_update(log=lambda t: None, startup=True))
             check.assert_not_called()
+
+
+class UpdateRetryRemindTests(unittest.TestCase):
+    """Fra Vifte 2.0.8: en feilet automatisk sjekk prøves igjen etter 2, 10 og 30 min, og samme versjon varsles
+    ikke igjen før etter brukerens intervall (7 dager med «aldri»)."""
+
+    def test_should_remind(self):
+        from waypoint import updater
+        now = 1_000_000_000.0
+        self.assertTrue(updater.should_remind("v1.1", {"tag": "v1.0", "at": now}, now, 1))      # ny versjon
+        self.assertFalse(updater.should_remind("v1.1", {"tag": "v1.1", "at": now - 3600}, now, 1))
+        self.assertTrue(updater.should_remind("v1.1", {"tag": "v1.1", "at": now - 86400}, now, 1))
+        self.assertEqual(updater.REMIND_DAYS["never"], 7)
+        self.assertFalse(updater.should_remind("v1.1", {"tag": "v1.1", "at": now - 6 * 86400}, now, 7))
+        self.assertTrue(updater.should_remind("v1.1", {"tag": "v1.1"}, now, 7))                 # mangler tid
+        self.assertTrue(updater.should_remind("v1.1", {"tag": "v1.1", "at": "ødelagt"}, now, 7))
+        self.assertTrue(updater.should_remind("v1.1", None, now, 7))
+
+    def _env(self, d):
+        return mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": d + "/c", "XDG_STATE_HOME": d + "/s"})
+
+    def _ago(self, seconds):
+        from datetime import datetime, timedelta
+        return (datetime.now().astimezone() - timedelta(seconds=seconds)).isoformat()
+
+    def test_failed_checks_are_retried_three_times(self):
+        from waypoint import updater, settings
+        with tempfile.TemporaryDirectory() as d, self._env(d), \
+                mock.patch.object(updater, "fetch_latest", side_effect=updater.UpdateError("Network is unreachable")):
+            settings.set("update_interval", "never")
+            settings.update_status(update_checked=self._ago(3 * 86400))
+            self.assertIsNone(updater.maybe_update(log=lambda t: None, startup=True))
+            for n, wait in enumerate(updater.RETRY_AFTER, 1):
+                st = settings.read_status()
+                self.assertEqual(st["update_failures"], n)
+                self.assertFalse(updater.due(settings.load(), st))                    # ikke med en gang
+                settings.update_status(update_failed=self._ago(wait - 5))
+                self.assertFalse(updater.due(settings.load(), settings.read_status()))
+                settings.update_status(update_failed=self._ago(wait + 1))
+                self.assertTrue(updater.due(settings.load(), settings.read_status()))
+                updater.maybe_update(log=lambda t: None)
+            st = settings.read_status()
+            self.assertEqual(st["update_failures"], 4)
+            settings.update_status(update_failed=self._ago(86400))
+            self.assertFalse(updater.due(settings.load(), settings.read_status()))   # ikke flere forsøk
+            self.assertEqual(updater.fetch_latest.call_count, 4)
+
+    def test_success_resets_retries_and_reminds_once(self):
+        from waypoint import updater, settings
+        info = {"tag": "v99.0.0", "version": "99.0.0"}
+        with tempfile.TemporaryDirectory() as d, self._env(d), \
+                mock.patch.object(updater, "fetch_latest", return_value=info), \
+                mock.patch.object(updater, "STARTUP_GAP", 0), \
+                mock.patch("waypoint.auto.notify") as notify:
+            settings.update_status(update_failures=2, update_failed=self._ago(10))
+            updater.maybe_update(log=lambda t: None, startup=True, allow_install=False)
+            self.assertEqual(settings.read_status()["update_failures"], 0)
+            updater.maybe_update(log=lambda t: None, startup=True, allow_install=False)   # samme dag
+            self.assertEqual(notify.call_count, 1)
+            settings.update_status(update_notified={"tag": "v99.0.0", "at": time.time() - 2 * 86400})
+            updater.maybe_update(log=lambda t: None, startup=True, allow_install=False)   # etter intervallet
+            self.assertEqual(notify.call_count, 2)
+
+    def test_window_never_installs(self):
+        from waypoint import updater, settings
+        info = {"tag": "v99.0.0", "version": "99.0.0"}
+        with tempfile.TemporaryDirectory() as d, self._env(d), \
+                mock.patch.object(updater, "fetch_latest", return_value=info), \
+                mock.patch.object(updater, "is_installed", return_value=True), \
+                mock.patch.object(updater, "install") as install, mock.patch("waypoint.auto.notify"):
+            settings.set("update_auto", True)
+            updater.maybe_update(log=lambda t: None, startup=True, allow_install=False)
+            install.assert_not_called()
 
 
 class UpdateWhileBusyTests(unittest.TestCase):

@@ -29,6 +29,8 @@ TARBALL = f"https://github.com/{REPO}/archive/refs/tags/{{tag}}.tar.gz"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 UPDATE_INTERVALS = {"daily": 24 * 3600, "weekly": 7 * 24 * 3600, "monthly": 30 * 24 * 3600, "never": None}
 STARTUP_GAP = 10 * 60   # vinduet og statusfeltikonet starter ofte samtidig: én sjekk holder
+RETRY_AFTER = (120, 600, 1800)   # en automatisk sjekk som feilet (nettet er ofte ikke oppe ved innlogging)
+REMIND_DAYS = {"daily": 1, "weekly": 7, "monthly": 30, "never": 7}   # minne om samme versjon igjen etter
 
 
 class UpdateError(Exception):
@@ -203,44 +205,77 @@ def _ago(iso: str | None) -> float:
 
 
 def check(log=print) -> dict | None:
-    """Ser etter en ny versjon nå. Lagrer resultatet i status og returnerer utgivelsen hvis den er nyere."""
+    """Ser etter en ny versjon nå. Lagrer resultatet i status og returnerer utgivelsen hvis den er nyere. En sjekk
+    som lykkes, nullstiller nye forsøk etter feil."""
     info = fetch_latest()
     newer = info if info and is_newer(info["tag"]) else None
     settings.update_status(update_checked=_now(), update_available=newer["tag"] if newer else None,
-                           update_error=None)
+                           update_error=None, update_failures=0, update_failed=None)
     return newer
 
 
+def _last_attempt(status: dict) -> float:
+    """Sekunder siden forrige forsøk, vellykket eller ikke."""
+    return min(_ago(status.get("update_checked")), _ago(status.get("update_failed")))
+
+
 def due(cfg: dict, status: dict, startup: bool = False) -> bool:
-    """Er det tid for å se etter en ny versjon? Ved oppstart (hvis brukeren vil det) når forrige sjekk er mer enn
-    STARTUP_GAP siden, ellers etter brukerens intervall."""
+    """Er det tid for å se etter en ny versjon? Etter en feilet automatisk sjekk: nytt forsøk etter RETRY_AFTER.
+    Ved oppstart (hvis brukeren vil det) når forrige forsøk er mer enn STARTUP_GAP siden, ellers etter intervallet."""
     if not cfg.get("update_check", True):
         return False
-    ago = _ago(status.get("update_checked"))
+    failures = int(status.get("update_failures") or 0)
+    if 0 < failures <= len(RETRY_AFTER) and _ago(status.get("update_failed")) >= RETRY_AFTER[failures - 1]:
+        return True
+    ago = _last_attempt(status)
     if startup and cfg.get("update_on_start", True):
         return ago >= STARTUP_GAP
     interval = UPDATE_INTERVALS.get(cfg.get("update_interval"), UPDATE_INTERVALS["daily"])
     return interval is not None and ago >= interval
 
 
-def maybe_update(log=print, force: bool = False, startup: bool = False) -> str | None:
+def should_remind(tag: str, notified, now: float, days: float) -> bool:
+    """Skal brukeren varsles om versjonen tag? Ja hvis det er en annen versjon enn sist, eller det er minst days
+    dager siden sist (eller tidspunktet mangler)."""
+    if not isinstance(notified, dict) or notified.get("tag") != tag:
+        return True
+    at = notified.get("at")
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return True
+    return now - at >= days * 86400
+
+
+def mark_notified(tag: str):
+    """Husk at brukeren har sett versjonen tag nå (varsel, eller «klar til å installeres» i Innstillinger)."""
+    settings.update_status(update_notified={"tag": tag, "at": time.time()})
+
+
+def maybe_update(log=print, force: bool = False, startup: bool = False, allow_install: bool = True) -> str | None:
     """Kjøres ved oppstart (startup=True) og jevnlig (timeren, statusfeltet). Ser etter nye versjoner når due()
-    sier det, og installerer dem hvis brukeren har valgt det. Returnerer taggen som ble installert, ellers None."""
+    sier det, og installerer dem hvis brukeren har valgt det og allow_install er sann (ikke fra vinduet, som ellers
+    kunne avsluttes midt i installasjonen og fortsette med gammel kode). Returnerer taggen som ble installert."""
     from . import debuglog
     log = debuglog.tee(log, "update: ")
     cfg = settings.load()
-    if not force and not due(cfg, settings.read_status(), startup):
+    st = settings.read_status()
+    if not force and not due(cfg, st, startup):
         return None
     try:
         newer = check(log)
     except UpdateError as e:
-        settings.update_status(update_checked=_now(), update_error=str(e))
+        # Teller ikke som sjekket: prøv igjen etter RETRY_AFTER (høyst så mange ganger), ellers etter intervallet.
+        failures = int(st.get("update_failures") or 0) + 1
+        settings.update_status(update_failed=_now(), update_failures=failures, update_error=str(e))
+        if failures <= len(RETRY_AFTER):
+            debuglog.debug("update check failed (%s), trying again in %s s", e, RETRY_AFTER[failures - 1])
+        else:
+            debuglog.debug("update check failed (%s), no more retries", e)
         return None
     if not newer:
         return None
     from . import auto
     from .i18n import _
-    if cfg.get("update_auto") and is_installed() and not busy():
+    if allow_install and cfg.get("update_auto") and is_installed() and not busy():
         try:
             install(newer["tag"], log)
         except Busy:
@@ -254,7 +289,9 @@ def maybe_update(log=print, force: bool = False, startup: bool = False) -> str |
             auto.notify(_("Waypoint er oppdatert"), _("Ny versjon: {}").format(newer["version"]))
             restart_tray()
             return newer["tag"]
-    auto.notify_once("update:" + newer["tag"], _("Ny versjon av Waypoint"),
-                     _("Versjon {} er klar. Oppdater fra Innstillinger → Generelt.").format(newer["version"]),
-                     every=1e12)
+    days = REMIND_DAYS.get(cfg.get("update_interval"), 1)
+    if should_remind(newer["tag"], settings.read_status().get("update_notified"), time.time(), days):
+        mark_notified(newer["tag"])
+        auto.notify(_("Ny versjon av Waypoint"),
+                    _("Versjon {} er klar. Oppdater fra Innstillinger → Generelt.").format(newer["version"]))
     return None

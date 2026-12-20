@@ -506,6 +506,10 @@ class Preferences(Adw.PreferencesDialog):
             self.add_toast(Adw.Toast(title=_("En sikkerhetskopi pågår – prøv igjen når den er ferdig")))
             return
         self._refresh_update(busy=_("Installerer …") if tag else _("Ser etter …"))
+        # Hold appen i live til installasjonen er ferdig, også om vinduet lukkes (ellers stopper tråden midt i den
+        # og låsen for sikkerhetskopiene slippes mens install.sh fortsatt kopierer).
+        app = self.win.get_application()
+        app.hold()
 
         def work():
             try:
@@ -514,13 +518,19 @@ class Preferences(Adw.PreferencesDialog):
                     settings.update_status(update_available=None, update_installed=tag)
                     updater.restart_tray()
                     return "installed", None
-                return ("newer" if updater.check() else "latest"), None
+                newer = updater.check()
+                if newer:
+                    updater.mark_notified(newer["tag"])   # vist her: ikke et varsel om den samme med en gang
+                return ("newer" if newer else "latest"), None
             except Exception as e:  # noqa: BLE001
                 settings.update_status(update_error=str(e))
                 return None, str(e)
 
         def done(result, err):
+            app.release()
             self._refresh_update()
+            if not self.win.get_visible():
+                return False   # vinduet ble lukket mens installasjonen gikk
             if result == "installed":
                 d = Adw.AlertDialog(heading=_("Waypoint er oppdatert"),
                                     body=_("Start Waypoint på nytt for å ta i bruk den nye versjonen."))
@@ -534,7 +544,7 @@ class Preferences(Adw.PreferencesDialog):
             elif err:
                 self.add_toast(Adw.Toast(title=err))
             return False
-        threading.Thread(target=lambda: GLib.idle_add(done, *work()), daemon=True).start()
+        threading.Thread(target=lambda: GLib.idle_add(done, *work())).start()
 
     def _restart_app(self):
         import subprocess

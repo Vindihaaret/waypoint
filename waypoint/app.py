@@ -1357,7 +1357,7 @@ class App(Adw.Application):
         def work():
             try:
                 from . import updater
-                updater.maybe_update(log=lambda t: None, startup=True)
+                updater.maybe_update(log=lambda t: None, startup=True, allow_install=False)
             except Exception:  # noqa: BLE001 – en feil i oppdateringen skal aldri stoppe vinduet
                 pass
         threading.Thread(target=work, daemon=True).start()

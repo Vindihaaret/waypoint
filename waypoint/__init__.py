@@ -1,4 +1,4 @@
 """Waypoint – ta med deg Linux-oppsettet ditt til en ny installasjon."""
 
-__version__ = "0.6.7"
+__version__ = "0.6.8"
 APP_ID = "io.github.waypoint.Waypoint"
