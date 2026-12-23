@@ -1599,6 +1599,112 @@ class UpdateRetryRemindTests(unittest.TestCase):
             install.assert_not_called()
 
 
+class UpdateReviewTests(unittest.TestCase):
+    """Kodegjennomgangen av 0.6.8: automatisk installering, nye forsøk og statusfeltikonet etter en oppdatering."""
+
+    INFO = {"tag": "v99.0.0", "version": "99.0.0"}
+
+    def setUp(self):
+        from waypoint import settings, updater
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = self.tmp.name
+        for p in (mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": d + "/c", "XDG_STATE_HOME": d + "/s"}),
+                  mock.patch.object(updater, "is_installed", return_value=True),
+                  mock.patch.object(updater, "current_version", return_value="0.6.9"),
+                  mock.patch.object(updater, "restart_tray"),
+                  mock.patch("waypoint.auto.notify")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.settings, self.updater = settings, updater
+        settings.set("update_auto", True)
+
+    def _ago(self, seconds):
+        from datetime import datetime, timedelta
+        return (datetime.now().astimezone() - timedelta(seconds=seconds)).isoformat()
+
+    def _run(self, **kw):
+        return self.updater.maybe_update(log=lambda t: None, **kw)
+
+    def test_found_by_window_installed_by_tray(self):
+        with mock.patch.object(self.updater, "fetch_latest", return_value=self.INFO), \
+                mock.patch.object(self.updater, "install") as install:
+            self._run(startup=True, allow_install=False)
+            install.assert_not_called()
+            cfg, st = self.settings.load(), self.settings.read_status()
+            self.assertFalse(self.updater.due(cfg, st))       # nettopp sjekket …
+            self.assertTrue(self.updater.wanted(cfg, st))     # … men versjonen skal installeres
+            self.assertEqual(self._run(), "v99.0.0")
+            install.assert_called_once()
+            self.assertFalse(self.updater.wanted(self.settings.load(), self.settings.read_status()))
+
+    def test_pending_only_when_automatic(self):
+        st = {"update_available": "v99.0.0"}
+        self.assertEqual(self.updater.pending({"update_auto": True}, st), "v99.0.0")
+        self.assertIsNone(self.updater.pending({"update_auto": False}, st))
+        self.assertIsNone(self.updater.pending({"update_auto": True, "update_check": False}, st))
+        self.assertIsNone(self.updater.pending({"update_auto": True}, {"update_available": "v0.6.9"}))
+
+    def test_failed_install_is_not_repeated_every_minute(self):
+        import http.client
+        self.settings.update_status(update_available="v99.0.0", update_checked=self._ago(60))
+        with mock.patch.object(self.updater, "install", side_effect=http.client.IncompleteRead(b"")) as install:
+            self.assertIsNone(self._run())
+            self.assertIsNone(self._run())
+            self.assertEqual(install.call_count, 1)
+            self.settings.update_status(update_install_tried={"tag": "v99.0.0", "at": self._ago(7 * 3600)})
+            self._run()
+            self.assertEqual(install.call_count, 2)
+
+    def test_busy_does_not_count_as_a_try(self):
+        self.settings.update_status(update_available="v99.0.0", update_checked=self._ago(60))
+        with mock.patch.object(self.updater, "install", side_effect=self.updater.Busy("x")):
+            self.assertIsNone(self._run())
+        self.assertTrue(self.updater.wanted(self.settings.load(), self.settings.read_status()))
+
+    def test_new_series_of_retries_after_long_offline(self):
+        self.settings.update_status(update_checked=self._ago(5 * 86400), update_failed=self._ago(2 * 86400),
+                                    update_failures=4)
+        with mock.patch.object(self.updater, "fetch_latest", side_effect=self.updater.UpdateError("offline")):
+            self._run(startup=True)
+            self.assertEqual(self.settings.read_status()["update_failures"], 1)
+            self.settings.update_status(update_failed=self._ago(2 * 86400), update_failures=4)
+            self._run()       # etter intervallet
+            self.assertEqual(self.settings.read_status()["update_failures"], 1)
+
+    def test_bad_answers_are_recorded_as_failures(self):
+        import http.client
+        import io
+        for answer in (http.client.IncompleteRead(b""), http.client.BadStatusLine("x"), b"[]", b'{"tag_name": 5}'):
+            with self.subTest(answer=answer):
+                self.settings.update_status(update_checked=None, update_failed=None, update_failures=0)
+                kw = {"side_effect": answer} if isinstance(answer, Exception) else {"return_value": io.BytesIO(answer)}
+                with mock.patch("urllib.request.urlopen", **kw):
+                    self._run()
+                self.assertEqual(self.settings.read_status()["update_failures"], 1)
+                self.assertFalse(self.updater.due(self.settings.load(), self.settings.read_status()))
+
+    def test_background_installer(self):
+        self.assertTrue(self.updater.background_installer({"tray": True}))
+        self.assertFalse(self.updater.background_installer({"tray": False}))
+        self.settings.save_job({"id": "j1", "name": "T", "enabled": True, "interval": "daily", "preset": "files"})
+        self.assertTrue(self.updater.background_installer({"tray": False}))
+
+
+class InstalledVersionTests(unittest.TestCase):
+    def test_reads_version_on_disk(self):
+        from waypoint import __version__, updater
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(updater, "install_dir", return_value=Path(d)):
+            self.assertEqual(updater.current_version(), __version__)     # ikke installert
+            (Path(d) / "waypoint").mkdir()
+            (Path(d) / "waypoint/__init__.py").write_text('__version__ = "99.0.0"\n')
+            with mock.patch.object(updater, "is_installed", return_value=True), \
+                    mock.patch.object(updater, "fetch_latest", return_value={"tag": "v99.0.0"}), \
+                    mock.patch.object(updater.settings, "update_status"):
+                self.assertEqual(updater.current_version(), "99.0.0")
+                self.assertIsNone(updater.check())     # en gammel prosess finner ikke samme versjon igjen
+
+
 class UpdateWhileBusyTests(unittest.TestCase):
     """H1: oppdateringen skal ikke bytte ut koden mens en sikkerhetskopi kjører."""
 

@@ -523,14 +523,19 @@ class Preferences(Adw.PreferencesDialog):
                     updater.mark_notified(newer["tag"])   # vist her: ikke et varsel om den samme med en gang
                 return ("newer" if newer else "latest"), None
             except Exception as e:  # noqa: BLE001
-                settings.update_status(update_error=str(e))
-                return None, str(e)
+                try:
+                    settings.update_status(update_error=str(e))
+                except Exception:  # noqa: BLE001 – f.eks. full disk; done må kjøre uansett (app.release)
+                    pass
+                return None, str(e) or type(e).__name__
 
         def done(result, err):
             app.release()
+            if app.win is not self.win:   # vinduet ble lukket mens installasjonen gikk
+                if result == "installed" and app.win:   # … og Waypoint åpnet igjen
+                    app.win.toast(_("Start Waypoint på nytt for å ta i bruk den nye versjonen."))
+                return False
             self._refresh_update()
-            if not self.win.get_visible():
-                return False   # vinduet ble lukket mens installasjonen gikk
             if result == "installed":
                 d = Adw.AlertDialog(heading=_("Waypoint er oppdatert"),
                                     body=_("Start Waypoint på nytt for å ta i bruk den nye versjonen."))

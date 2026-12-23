@@ -7,6 +7,7 @@ administratorpassord. Oppdatering fra appen gjelder bare en installert Waypoint,
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -30,6 +31,7 @@ RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 UPDATE_INTERVALS = {"daily": 24 * 3600, "weekly": 7 * 24 * 3600, "monthly": 30 * 24 * 3600, "never": None}
 STARTUP_GAP = 10 * 60   # vinduet og statusfeltikonet starter ofte samtidig: én sjekk holder
 RETRY_AFTER = (120, 600, 1800)   # en automatisk sjekk som feilet (nettet er ofte ikke oppe ved innlogging)
+INSTALL_RETRY = 6 * 3600   # en automatisk installasjon som feilet, prøves ikke igjen før
 REMIND_DAYS = {"daily": 1, "weekly": 7, "monthly": 30, "never": 7}   # minne om samme versjon igjen etter
 
 
@@ -58,6 +60,20 @@ def is_installed() -> bool:
     return str(here).startswith(str(install_dir().resolve()) + os.sep)
 
 
+def current_version() -> str:
+    """Versjonen som er installert nå. En prosess som har kjørt siden før en oppdatering, har en eldre __version__
+    og ville ellers funnet (og installert) den samme versjonen om igjen."""
+    if is_installed():
+        try:
+            m = re.search(r'__version__\s*=\s*"([^"]+)"',
+                          (install_dir() / "waypoint" / "__init__.py").read_text(encoding="utf-8"))
+            if m and parse_version(m.group(1)):
+                return m.group(1)
+        except (OSError, ValueError):
+            pass
+    return __version__
+
+
 def fetch_latest(timeout: int = 15) -> dict | None:
     """Siste utgivelse som {"tag", "version", "name", "notes", "url"}, eller None hvis det ikke finnes noen ennå."""
     req = urllib.request.Request(API_LATEST, headers={"Accept": "application/vnd.github+json",
@@ -69,8 +85,10 @@ def fetch_latest(timeout: int = 15) -> dict | None:
         if e.code == 404:  # ingen utgivelser publisert ennå
             return None
         raise UpdateError(str(e)) from e
-    except (OSError, ValueError) as e:
-        raise UpdateError(str(e)) from e
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise UpdateError(str(e) or type(e).__name__) from e
+    if not isinstance(data, dict) or not isinstance(data.get("tag_name") or "", str):
+        raise UpdateError("unexpected answer from GitHub")
     tag = data.get("tag_name") or ""
     if not parse_version(tag) or data.get("draft") or data.get("prerelease"):
         return None
@@ -174,10 +192,13 @@ def _install(tag: str, log) -> None:
 
 
 def restart_tray():
-    """Starter statusfeltikonet på nytt, så det bruker den nye versjonen."""
-    me = os.getpid()
+    """Starter statusfeltikonet på nytt, så det bruker den nye versjonen. Et ikon som kjører, bytter ut seg selv
+    (SIGUSR1, tray.main) – også når det er ikonet som kaller denne. Startet vi det herfra i stedet, ville systemd
+    stoppet det sammen med tjenesten når det er timeren som oppdaterer. Eldre ikoner avslutter på SIGUSR1."""
+    from . import tray
+    signalled = []
     for proc in Path("/proc").iterdir():
-        if not proc.name.isdigit() or int(proc.name) == me:
+        if not proc.name.isdigit():
             continue
         try:
             args = (proc / "cmdline").read_bytes().split(b"\0")
@@ -185,11 +206,14 @@ def restart_tray():
             continue
         if len(args) >= 4 and args[0].endswith(b"python3") and args[1:4] == [b"-m", b"waypoint", b"tray"]:
             try:
-                os.kill(int(proc.name), signal.SIGTERM)
+                os.kill(int(proc.name), signal.SIGUSR1)
+                signalled.append(proc)
             except OSError:
                 pass
     time.sleep(1)
-    from . import tray
+    deadline = time.time() + 10
+    while time.time() < deadline and any(p.exists() for p in signalled) and not tray.is_running():
+        time.sleep(0.2)   # samme prosess, i ferd med å starte den nye versjonen
     tray.start()
 
 
@@ -208,7 +232,7 @@ def check(log=print) -> dict | None:
     """Ser etter en ny versjon nå. Lagrer resultatet i status og returnerer utgivelsen hvis den er nyere. En sjekk
     som lykkes, nullstiller nye forsøk etter feil."""
     info = fetch_latest()
-    newer = info if info and is_newer(info["tag"]) else None
+    newer = info if info and is_newer(info["tag"], current_version()) else None
     settings.update_status(update_checked=_now(), update_available=newer["tag"] if newer else None,
                            update_error=None, update_failures=0, update_failed=None)
     return newer
@@ -250,21 +274,72 @@ def mark_notified(tag: str):
     settings.update_status(update_notified={"tag": tag, "at": time.time()})
 
 
+def pending(cfg: dict, status: dict) -> str | None:
+    """En versjon som alt er funnet (f.eks. av vinduet, som ikke installerer selv) og som skal installeres
+    automatisk nå, uansett når neste sjekk er. Etter et mislykket forsøk ventes det INSTALL_RETRY."""
+    tag = status.get("update_available")
+    if not (tag and cfg.get("update_check", True) and cfg.get("update_auto") and is_installed()):
+        return None
+    if not is_newer(tag, current_version()):
+        return None
+    tried = status.get("update_install_tried")
+    if isinstance(tried, dict) and tried.get("tag") == tag and _ago(tried.get("at")) < INSTALL_RETRY:
+        return None
+    return tag
+
+
+def wanted(cfg: dict, status: dict, startup: bool = False) -> bool:
+    """Har maybe_update noe å gjøre nå?"""
+    return due(cfg, status, startup) or pending(cfg, status) is not None
+
+
+def background_installer(cfg: dict) -> bool:
+    """Finnes det noe annet enn vinduet som kan installere oppdateringer (statusfeltikonet eller timeren)?"""
+    return bool(cfg.get("tray", True)) or any(j.get("enabled") for j in settings.jobs())
+
+
+def _auto_install(tag: str, log) -> bool:
+    """Installerer automatisk og sier fra. Kaster Busy når en kopi kjører."""
+    from . import auto
+    from .i18n import _
+    # Lagres før forsøket: da gjentas det ikke hvert minutt, heller ikke om prosessen stopper midt i det.
+    settings.update_status(update_install_tried={"tag": tag, "at": _now()})
+    try:
+        install(tag, log)
+    except Busy:
+        settings.update_status(update_install_tried=None)   # ikke et forsøk: prøv igjen når kopien er ferdig
+        raise
+    except Exception as e:  # noqa: BLE001 – også avbrutt nedlasting (HTTPException) og ødelagt arkiv (TarError)
+        settings.update_status(update_error=str(e))
+        auto.notify_once("update-failed:" + tag, _("Oppdateringen av Waypoint feilet"), str(e))
+        return False
+    settings.update_status(update_available=None, update_installed=tag, update_install_tried=None)
+    auto.notify(_("Waypoint er oppdatert"), _("Ny versjon: {}").format(tag.lstrip("v")))
+    restart_tray()
+    return True
+
+
 def maybe_update(log=print, force: bool = False, startup: bool = False, allow_install: bool = True) -> str | None:
     """Kjøres ved oppstart (startup=True) og jevnlig (timeren, statusfeltet). Ser etter nye versjoner når due()
-    sier det, og installerer dem hvis brukeren har valgt det og allow_install er sann (ikke fra vinduet, som ellers
-    kunne avsluttes midt i installasjonen og fortsette med gammel kode). Returnerer taggen som ble installert."""
+    sier det, og installerer dem – eller en som alt er funnet (pending) – hvis brukeren har valgt det og
+    allow_install er sann. Returnerer taggen som ble installert."""
     from . import debuglog
     log = debuglog.tee(log, "update: ")
     cfg = settings.load()
     st = settings.read_status()
     if not force and not due(cfg, st, startup):
-        return None
+        tag = pending(cfg, st) if allow_install else None
+        try:
+            return tag if tag and not busy() and _auto_install(tag, log) else None
+        except Busy:
+            return None
     try:
         newer = check(log)
-    except UpdateError as e:
+    except Exception as e:  # noqa: BLE001 – en feil som ikke lagres, ville blitt prøvd igjen hvert minutt
         # Teller ikke som sjekket: prøv igjen etter RETRY_AFTER (høyst så mange ganger), ellers etter intervallet.
-        failures = int(st.get("update_failures") or 0) + 1
+        # En sjekk ved oppstart eller etter intervallet begynner på nytt; bare nye forsøk teller videre.
+        failures = int(st.get("update_failures") or 0)
+        failures = failures + 1 if not startup and failures <= len(RETRY_AFTER) else 1
         settings.update_status(update_failed=_now(), update_failures=failures, update_error=str(e))
         if failures <= len(RETRY_AFTER):
             debuglog.debug("update check failed (%s), trying again in %s s", e, RETRY_AFTER[failures - 1])
@@ -275,20 +350,11 @@ def maybe_update(log=print, force: bool = False, startup: bool = False, allow_in
         return None
     from . import auto
     from .i18n import _
-    if allow_install and cfg.get("update_auto") and is_installed() and not busy():
+    if allow_install and pending(cfg, settings.read_status()) and not busy():
         try:
-            install(newer["tag"], log)
+            return newer["tag"] if _auto_install(newer["tag"], log) else None
         except Busy:
             pass  # en kopi startet akkurat nå: si fra om den nye versjonen i stedet (under)
-        except (UpdateError, OSError, subprocess.SubprocessError) as e:
-            settings.update_status(update_error=str(e))
-            auto.notify_once("update-failed:" + newer["tag"], _("Oppdateringen av Waypoint feilet"), str(e))
-            return None
-        else:
-            settings.update_status(update_available=None, update_installed=newer["tag"])
-            auto.notify(_("Waypoint er oppdatert"), _("Ny versjon: {}").format(newer["version"]))
-            restart_tray()
-            return newer["tag"]
     days = REMIND_DAYS.get(cfg.get("update_interval"), 1)
     if should_remind(newer["tag"], settings.read_status().get("update_notified"), time.time(), days):
         mark_notified(newer["tag"])

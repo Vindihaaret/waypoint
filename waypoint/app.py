@@ -1352,16 +1352,36 @@ class App(Adw.Application):
 
     def _startup_update_check(self):
         """Ser etter en ny versjon når vinduet starter (Innstillinger → Generelt → «Ved oppstart»)."""
-        import threading
+        from . import updater
+        # Vinduet installerer bare når ingen andre kan (verken statusfeltikon eller automatiske oppgaver), og da
+        # holdes appen i live til det er ferdig, som ved «Oppdater nå».
+        install = not updater.background_installer(settings.load()) and not (self.win and self.win.busy)
+        if install:
+            self.hold()
 
         def work():
+            tag = None
             try:
-                from . import updater
-                updater.maybe_update(log=lambda t: None, startup=True, allow_install=False)
+                tag = updater.maybe_update(log=lambda t: None, startup=True, allow_install=install)
             except Exception:  # noqa: BLE001 – en feil i oppdateringen skal aldri stoppe vinduet
                 pass
-        threading.Thread(target=work, daemon=True).start()
+            finally:
+                if install:
+                    GLib.idle_add(done, tag)
+
+        def done(tag):
+            self.release()
+            if tag and self.win:
+                self.win.toast(_("Start Waypoint på nytt for å ta i bruk den nye versjonen."))
+            return False
+        threading.Thread(target=work, daemon=not install).start()
         return False
+
+    def do_window_removed(self, window):
+        """Appen kan leve videre uten vindu (hold under en oppdatering). Da skal neste start lage et nytt."""
+        Adw.Application.do_window_removed(self, window)
+        if window is self.win:
+            self.win = None
 
     def _window(self) -> Window:
         if not self.win:

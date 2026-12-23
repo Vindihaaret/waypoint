@@ -8,6 +8,7 @@ Viser status for automatisk sikkerhetskopi ved å følge med på ~/.local/state/
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from datetime import datetime
@@ -231,23 +232,26 @@ class Tray:
 
     def _update_check(self, startup: bool = False):
         import threading
+        import time
         from . import updater
-        if getattr(self, "_update_running", False):
+        # _update_pause: et minste opphold også når statusfilen ikke kan skrives (full disk), så due() forblir sann.
+        if getattr(self, "_update_running", False) or time.monotonic() < getattr(self, "_update_pause", 0):
             return
         try:
-            if not updater.due(settings.load(), settings.read_status(), startup):
+            if not updater.wanted(settings.load(), settings.read_status(), startup):
                 return
         except Exception:  # noqa: BLE001
             return
         self._update_running = True
 
         def work():
+            pause = updater.RETRY_AFTER[0] - 5
             try:
-                from . import updater
                 updater.maybe_update(log=lambda t: None, startup=startup)
             except Exception:  # noqa: BLE001 – en feil i oppdateringen skal ikke stoppe ikonet
-                pass
+                pause = updater.RETRY_AFTER[-1]
             finally:
+                self._update_pause = time.monotonic() + pause
                 self._update_running = False
         threading.Thread(target=work, daemon=True).start()
 
@@ -457,6 +461,14 @@ def main() -> int:
         return 0
     loop = GLib.MainLoop()
     owned = {"ok": None}
+    restart = []
+
+    def replace(*_a):
+        restart.append(True)
+        loop.quit()
+        return False
+    # updater.restart_tray: bytt ut denne prosessen med den nye versjonen.
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, replace)
 
     def acquired(*_a):
         owned["ok"] = True
@@ -468,4 +480,7 @@ def main() -> int:
         loop.quit()
     Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE, None, acquired, lost)
     loop.run()
+    if restart:
+        cmd = [*auto.command(), "tray"]
+        os.execvp(cmd[0], cmd)   # navnet på D-Bus slippes når forbindelsen lukkes av exec
     return 0
