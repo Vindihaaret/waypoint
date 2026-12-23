@@ -14,6 +14,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import crypto, network, repo as repo_mod, settings
 from .i18n import N_, _
+from .widgets import toast
 
 KINDS = [("local", N_("Denne maskinen eller USB-disk")), ("network", N_("Nettverk (NAS)"))]
 
@@ -207,7 +208,7 @@ class StorageDialog(Adw.Dialog):
         self._show_pw()
 
     def _toast(self, text: str):
-        self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=6))
+        self.toasts.add_toast(toast(text, timeout=6))
 
     # ------------------------------------------------------------ lokal mappe
 

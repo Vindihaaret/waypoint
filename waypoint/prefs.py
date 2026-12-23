@@ -8,6 +8,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import auto, crypto, i18n, repo as repo_mod, settings, tray
 from .i18n import N_, _
+from .widgets import toast
 
 THEMES = [("system", N_("Følg systemet")), ("light", N_("Lyst")), ("dark", N_("Mørkt"))]
 WARN = [(0, N_("Aldri")), (3, N_("Etter 3 dager")), (7, N_("Etter en uke")), (14, N_("Etter to uker")),
@@ -272,7 +273,7 @@ class Preferences(Adw.PreferencesDialog):
                     return str(e)
 
             def done(err):
-                self.add_toast(Adw.Toast(title=err or _("Passordet er lagret")))
+                self.add_toast(toast(err or _("Passordet er lagret")))
                 self._refresh_pw()
                 return False
             threading.Thread(target=lambda: GLib.idle_add(done, work()), daemon=True).start()
@@ -381,11 +382,11 @@ class Preferences(Adw.PreferencesDialog):
             logs = sorted(debuglog.log_dir().glob("*.log"), key=lambda f: f.stat().st_mtime) \
                 if debuglog.log_dir().is_dir() else []
             if not logs:
-                self.add_toast(Adw.Toast(title=_("Ingen logger ennå")))
+                self.add_toast(toast(_("Ingen logger ennå")))
                 return
             text = logs[-1].read_text(encoding="utf-8", errors="replace")[-2_000_000:]
             self.get_clipboard().set(text)
-            self.add_toast(Adw.Toast(title=_("{} er kopiert").format(logs[-1].name)))
+            self.add_toast(toast(_("{} er kopiert").format(logs[-1].name)))
         copy_btn.connect("clicked", copy_last)
         row.add_suffix(open_btn)
         row.add_suffix(copy_btn)
@@ -415,7 +416,7 @@ class Preferences(Adw.PreferencesDialog):
         try:
             proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
         except GLib.Error as e:
-            self.add_toast(Adw.Toast(title=_("Avinstallering feilet: {}").format(e.message)))
+            self.add_toast(toast(_("Avinstallering feilet: {}").format(e.message)))
             return
         app = self.win.get_application()
 
@@ -432,7 +433,7 @@ class Preferences(Adw.PreferencesDialog):
                 msg.connect("response", lambda *_a: app.quit())
                 msg.present(self.win)
             else:
-                self.add_toast(Adw.Toast(title=_("Avinstallering feilet: {}").format((out or "").strip()[-200:])))
+                self.add_toast(toast(_("Avinstallering feilet: {}").format((out or "").strip()[-200:])))
         proc.communicate_utf8_async(None, None, done)
 
     # ------------------------------------------------------------ oppdateringer
@@ -503,7 +504,7 @@ class Preferences(Adw.PreferencesDialog):
         from . import updater
         tag = self._avail
         if tag and updater.busy():
-            self.add_toast(Adw.Toast(title=_("En sikkerhetskopi pågår – prøv igjen når den er ferdig")))
+            self.add_toast(toast(_("En sikkerhetskopi pågår – prøv igjen når den er ferdig")))
             return
         self._refresh_update(busy=_("Installerer …") if tag else _("Ser etter …"))
         # Hold appen i live til installasjonen er ferdig, også om vinduet lukkes (ellers stopper tråden midt i den
@@ -545,9 +546,9 @@ class Preferences(Adw.PreferencesDialog):
                 d.connect("response", lambda _d, r: r == "restart" and self._restart_app())
                 d.present(self)
             elif result == "latest":
-                self.add_toast(Adw.Toast(title=_("Du har siste versjon")))
+                self.add_toast(toast(_("Du har siste versjon")))
             elif err:
-                self.add_toast(Adw.Toast(title=err))
+                self.add_toast(toast(err))
             return False
         threading.Thread(target=lambda: GLib.idle_add(done, *work())).start()
 

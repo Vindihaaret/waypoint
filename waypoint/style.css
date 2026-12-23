@@ -1,42 +1,73 @@
+/* Navn: waypoint-* er tilstander på vinduet (tema, glød), wp-* er Waypoints egne deler. Tekststørrelser i em, så de
+   følger systemets tekststørrelse (px gjør ikke det). */
+
+/* Farger. @define-color kan ikke avhenge av temaet, så det lyse temaet har egne navn (wp_light_*). */
+@define-color wp_fg #F5F5F7;
+@define-color wp_dim #B4B8C2;
+@define-color wp_bg #0D1016;
+@define-color wp_bg_top #141821;
+@define-color wp_bg_bottom #090B10;
+@define-color wp_glow #6080BE;
+@define-color wp_glow_low #465A82;
+@define-color wp_light_fg #1D1D1F;
+@define-color wp_light_dim #55585E;
+@define-color wp_light_bg #E8EBF0;
+@define-color wp_light_bg_top #F2F4F8;
+@define-color wp_light_glow #7896CD;
+@define-color wp_light_shadow #1E283C;
+@define-color wp_live #3B82F6;
+@define-color wp_light_live #2563EB;
+@define-color wp_blue_1 #2B8FD9;
+@define-color wp_blue_2 #2563EB;
+@define-color wp_green_1 #1A9E68;
+@define-color wp_green_2 #0F7A4D;
+@define-color wp_violet_1 #8B5CF6;
+@define-color wp_violet_2 #6D28D9;
+@define-color wp_orange_1 #D9730D;
+@define-color wp_orange_2 #B4540A;
+
 /* Forsiden */
-.hero-title {
-  font-size: 22px;
+.wp-hero-title {
+  font-size: 1.5em;
   font-weight: 800;
   letter-spacing: -0.5px;
 }
-.hero-text {
-  font-size: 13px;
+.wp-hero-text {
+  font-size: 0.89em;
 }
-.action-card {
+.wp-card {
   padding: 11px 13px;
-  border-radius: 16px;
+  border-radius: 14px;
 }
-.action-title {
-  font-size: 14.5px;
+.wp-card:active {   /* høy kontrast; glassutgavene står lenger ned */
+  background-color: alpha(@window_fg_color, 0.16);
+}
+.wp-card-title {
+  font-size: 0.99em;
   font-weight: 700;
 }
-.action-text {
-  font-size: 12.5px;
+.wp-card-text {
+  font-size: 0.85em;
 }
-.action-icon {
+.wp-card-icon {
   min-width: 32px;
   min-height: 32px;
   border-radius: 9px;
   color: white;
 }
-.action-icon.backup {
-  background: linear-gradient(135deg, #4fe3ff, #3b82f6);
+.wp-card-icon.backup {
+  background: linear-gradient(135deg, @wp_blue_1, @wp_blue_2);
 }
-.action-icon.restore {
-  background: linear-gradient(135deg, #7ef0b8, #14a86b);
+.wp-card-icon.restore {
+  background: linear-gradient(135deg, @wp_green_1, @wp_green_2);
 }
-.action-icon.browse {
-  background: linear-gradient(135deg, #c4a7ff, #7c4dff);
+.wp-card-icon.browse {
+  background: linear-gradient(135deg, @wp_violet_1, @wp_violet_2);
 }
-.action-icon.export {
-  background: linear-gradient(135deg, #ffcf70, #f08a24);
+.wp-card-icon.export {
+  background: linear-gradient(135deg, @wp_orange_1, @wp_orange_2);
 }
-.step-badge {
+.wp-step {
   min-width: 26px;
   min-height: 26px;
   border-radius: 999px;
@@ -50,33 +81,37 @@
    Ikke i høy kontrast (der mangler klassen waypoint-glass). Dialogene ligger utenfor og forblir rolige.
    Bare alpha() og vanlige farger: var() og color-mix() krever nyere GTK. */
 .waypoint-main.waypoint-glass {
-  color: #F5F5F7;
-  background-color: #0D1016;
-  background-image: linear-gradient(165deg, #141821, #0D1016 55%, #090B10);
+  color: @wp_fg;
+  background-color: @wp_bg;
+  background-image: linear-gradient(165deg, @wp_bg_top, @wp_bg 55%, @wp_bg_bottom);
 }
 .waypoint-main.waypoint-glass.waypoint-glow {
-  background-image: radial-gradient(75% 65% at 88% -12%, alpha(#6080BE, 0.20), transparent 70%),
-                    radial-gradient(55% 45% at 0% 100%, alpha(#465A82, 0.12), transparent 70%),
-                    linear-gradient(165deg, #141821, #0D1016 55%, #090B10);
+  background-image: radial-gradient(75% 65% at 88% -12%, alpha(@wp_glow, 0.20), transparent 70%),
+                    radial-gradient(55% 45% at 0% 100%, alpha(@wp_glow_low, 0.12), transparent 70%),
+                    linear-gradient(165deg, @wp_bg_top, @wp_bg 55%, @wp_bg_bottom);
 }
 .waypoint-main.waypoint-glass.waypoint-light {
-  color: #1D1D1F;
-  background-color: #E8EBF0;
-  background-image: linear-gradient(165deg, #F2F4F8, #E8EBF0);
+  color: @wp_light_fg;
+  background-color: @wp_light_bg;
+  background-image: linear-gradient(165deg, @wp_light_bg_top, @wp_light_bg);
 }
 .waypoint-main.waypoint-glass.waypoint-light.waypoint-glow {
-  background-image: radial-gradient(75% 65% at 88% -12%, alpha(#7896CD, 0.22), transparent 70%),
-                    linear-gradient(165deg, #F2F4F8, #E8EBF0);
+  background-image: radial-gradient(75% 65% at 88% -12%, alpha(@wp_light_glow, 0.22), transparent 70%),
+                    linear-gradient(165deg, @wp_light_bg_top, @wp_light_bg);
 }
 .waypoint-main headerbar {
   background: none;
   box-shadow: none;
 }
-.waypoint-glass .dim-label { opacity: 1; color: #B4B8C2; }
-.waypoint-glass.waypoint-light .dim-label { color: #55585E; }
+.waypoint-glass .dim-label,
+.waypoint-glass .dimmed,   /* libadwaita 1.7+: beskrivelsen av en gruppe */
+.waypoint-glass row .subtitle { opacity: 1; color: @wp_dim; }
+.waypoint-glass.waypoint-light .dim-label,
+.waypoint-glass.waypoint-light .dimmed,
+.waypoint-glass.waypoint-light row .subtitle { color: @wp_light_dim; }
 .waypoint-glass separator { background-color: alpha(white, 0.09); }
 .waypoint-glass.waypoint-light separator { background-color: alpha(black, 0.08); }
-.waypoint-glass .action-card,
+.waypoint-glass .wp-card,
 .waypoint-glass list.boxed-list {
   background-color: alpha(white, 0.055);
   box-shadow: inset 0 1px alpha(white, 0.09), inset 0 0 0 1px alpha(white, 0.06), 0 12px 32px alpha(black, 0.35);
@@ -84,16 +119,22 @@
 .waypoint-main list.boxed-list {
   border-radius: 14px;
 }
-.waypoint-glass.waypoint-light .action-card,
+.waypoint-glass.waypoint-light .wp-card,
 .waypoint-glass.waypoint-light list.boxed-list {
   background-color: alpha(white, 0.66);
-  box-shadow: inset 0 1px alpha(white, 0.9), inset 0 0 0 1px alpha(white, 0.55), 0 10px 28px alpha(#1E283C, 0.10);
+  box-shadow: inset 0 1px alpha(white, 0.9), inset 0 0 0 1px alpha(white, 0.55), 0 10px 28px alpha(@wp_light_shadow, 0.10);
 }
-.waypoint-glass .action-card:hover {
+.waypoint-glass .wp-card:hover {
   background-color: alpha(white, 0.09);
 }
-.waypoint-glass.waypoint-light .action-card:hover {
+.waypoint-glass.waypoint-light .wp-card:hover {
   background-color: alpha(white, 0.9);
+}
+.waypoint-glass .wp-card:active {
+  background-color: alpha(white, 0.17);
+}
+.waypoint-glass.waypoint-light .wp-card:active {
+  background-color: alpha(black, 0.09);
 }
 .waypoint-glass list.boxed-list > row { border-bottom-color: alpha(white, 0.09); }
 .waypoint-glass.waypoint-light list.boxed-list > row { border-bottom-color: alpha(black, 0.08); }
@@ -108,34 +149,35 @@
 
 /* Statusbrikke i oppgavelisten: farget prikk + kort tekst */
 .wp-chip {
-  font-size: 11px;
+  font-size: 0.75em;
   font-weight: 700;
   padding: 1px 8px;
-  border-radius: 99px;
+  border-radius: 999px;
   background-color: alpha(@window_fg_color, 0.1);
 }
 .wp-dot {
   min-width: 7px;
   min-height: 7px;
-  border-radius: 99px;
+  border-radius: 999px;
   background-color: alpha(@window_fg_color, 0.35);
 }
 .wp-dot.ok { background-color: @success_color; }
-.wp-dot.live { background-color: #4fe3ff; }
+.wp-dot.live { background-color: @wp_live; }   /* samme blå som prikken i statusfeltet (tray.DOT) */
+.waypoint-light .wp-dot.live { background-color: @wp_light_live; }
 .wp-dot.warn { background-color: @warning_color; }
 .wp-dot.error { background-color: @error_color; }
-.job-progress trough, .job-progress progress {
+.wp-progress trough, .wp-progress progress {
   min-height: 6px;
-  border-radius: 99px;
+  border-radius: 999px;
 }
 
-.bottom-bar {
+.wp-bottom-bar {
   padding: 12px 18px;
 }
-.thumb {
+.wp-thumb {
   border-radius: 8px;
   border: none;
 }
-.success-status image.icon {
+.wp-success image.icon {
   color: @success_color;
 }

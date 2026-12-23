@@ -19,6 +19,7 @@ from . import APP_ID, __version__, auto, backup, crypto, restore, settings, tray
 from . import repo as repo_mod  # noqa: E402
 from .i18n import _  # noqa: E402
 from .model import Group, Item, Section, apply_job, collect_choices  # noqa: E402
+from .widgets import ProgressView, bottom_bar, label, page, pill, scrolled, set_class, toast, vbox  # noqa: E402
 
 HERE = Path(__file__).parent
 HOME = str(Path.home())
@@ -49,69 +50,6 @@ def open_uri(uri: str, parent: Gtk.Window | None = None):
     Gtk.FileLauncher.new(Gio.File.new_for_uri(uri)).launch(parent, None, None, None)
 
 
-def set_class(widget: Gtk.Widget, name: str, on: bool):
-    if on:
-        widget.add_css_class(name)
-    else:
-        widget.remove_css_class(name)
-
-
-def label(text="", css=(), xalign=0.0, wrap=False, **kw) -> Gtk.Label:
-    lbl = Gtk.Label(label=text, xalign=xalign, wrap=wrap, **kw)
-    if wrap:
-        lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-    for c in css:
-        lbl.add_css_class(c)
-    return lbl
-
-
-def page(title: str, content: Gtk.Widget, bottom: Gtk.Widget | None = None, tag: str | None = None,
-         header_end: Gtk.Widget | None = None) -> Adw.NavigationPage:
-    tv = Adw.ToolbarView()
-    hb = Adw.HeaderBar()
-    if header_end:
-        hb.pack_end(header_end)
-    tv.add_top_bar(hb)
-    tv.set_content(content)
-    if bottom:
-        tv.add_bottom_bar(bottom)
-    p = Adw.NavigationPage(title=title, child=tv)
-    if tag:
-        p.set_tag(tag)
-    return p
-
-
-def scrolled(child: Gtk.Widget, width: int = 720) -> Gtk.ScrolledWindow:
-    clamp = Adw.Clamp(maximum_size=width, tightening_threshold=width - 120, child=child)
-    sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
-    sw.set_child(clamp)
-    return sw
-
-
-def vbox(spacing=12, margin=0) -> Gtk.Box:
-    b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
-    for side in ("top", "bottom", "start", "end"):
-        getattr(b, f"set_margin_{side}")(margin)
-    return b
-
-
-def pill(text: str, suggested=True) -> Gtk.Button:
-    b = Gtk.Button(label=text)
-    b.add_css_class("pill")
-    if suggested:
-        b.add_css_class("suggested-action")
-    return b
-
-
-def bottom_bar(summary: Gtk.Widget, button: Gtk.Button) -> Gtk.Widget:
-    bar = Gtk.Box(spacing=12)
-    bar.add_css_class("bottom-bar")
-    summary.set_hexpand(True)
-    bar.append(summary)
-    bar.append(button)
-    return bar
-
-
 class _FixedPicture(Gtk.Picture):
     """Et bilde med fast størrelse uansett oppløsningen på bildet (skarpt på HiDPI-skjermer)."""
 
@@ -133,7 +71,7 @@ def thumbnail(path: str, w=72, h=46) -> Gtk.Widget:
         pb = src.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
         pb = pb.new_subpixbuf((sw - 2 * w) // 2, (sh - 2 * h) // 2, 2 * w, 2 * h)
         frame = Gtk.Frame(child=_FixedPicture(Gdk.Texture.new_for_pixbuf(pb), w, h), valign=Gtk.Align.CENTER)
-        frame.add_css_class("thumb")
+        frame.add_css_class("wp-thumb")
         return frame
     except GLib.Error:
         return Gtk.Image(icon_name="image-x-generic-symbolic", pixel_size=24)
@@ -387,7 +325,7 @@ class Window(Adw.ApplicationWindow):
         set_class(self, "waypoint-glow", on)
 
     def toast(self, text: str):
-        self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=5))
+        self.toasts.add_toast(toast(text))
 
     # ------------------------------------------------------------------ forside
 
@@ -397,10 +335,10 @@ class Window(Adw.ApplicationWindow):
             getattr(box, f"set_margin_{side}")(m)
         hero = vbox(2)
         hero.append(Gtk.Image(icon_name=APP_ID, pixel_size=56, margin_bottom=4))
-        hero.append(label("Waypoint", ("hero-title",), xalign=0.5))
+        hero.append(label("Waypoint", ("wp-hero-title",), xalign=0.5))
         hero.append(label(_("Sikkerhetskopi av oppsettet og filene dine. Gå tilbake til et hvilket som helst "
                             "tidspunkt."),
-                          ("dim-label", "hero-text"), xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER,
+                          ("dim-label", "wp-hero-text"), xalign=0.5, wrap=True, justify=Gtk.Justification.CENTER,
                           max_width_chars=60))
         box.append(hero)
 
@@ -430,7 +368,7 @@ class Window(Adw.ApplicationWindow):
             (_("Gå tilbake når du trenger det"), _("Hent én fil, eller gjenopprett alt på en ny maskin.")),
         ], 1):
             row = Adw.ActionRow(title=title, subtitle=text)
-            row.add_prefix(label(str(n), ("step-badge",), xalign=0.5, valign=Gtk.Align.CENTER))
+            row.add_prefix(label(str(n), ("wp-step",), xalign=0.5, valign=Gtk.Align.CENTER))
             how.add_row(row)
         box.append(how_group)
 
@@ -449,18 +387,18 @@ class Window(Adw.ApplicationWindow):
     def _card(self, kind, icon, title, text, callback) -> Gtk.Widget:
         btn = Gtk.Button()
         btn.add_css_class("card")
-        btn.add_css_class("action-card")
+        btn.add_css_class("wp-card")
         inner = vbox(4)
         head = Gtk.Box(spacing=10)
         ic = Gtk.Image(icon_name=icon, pixel_size=16, valign=Gtk.Align.CENTER)
-        ic.add_css_class("action-icon")
+        ic.add_css_class("wp-card-icon")
         ic.add_css_class(kind)
         head.append(ic)
-        t = label(title, ("action-title",), valign=Gtk.Align.CENTER, hexpand=True, wrap=True)
+        t = label(title, ("wp-card-title",), valign=Gtk.Align.CENTER, hexpand=True, wrap=True)
         t.set_wrap_mode(Pango.WrapMode.WORD)  # bryt bare mellom ord, aldri midt i «Sikkerhetskopi»
         head.append(t)
         inner.append(head)
-        inner.append(label(text, ("dim-label", "action-text"), wrap=True))
+        inner.append(label(text, ("dim-label", "wp-card-text"), wrap=True))
         btn.set_child(inner)
         btn.connect("clicked", lambda *_a: callback())
         return btn
@@ -741,29 +679,17 @@ class Window(Adw.ApplicationWindow):
         in_thread(work, done)
 
     def run_backup(self, sections, dest: Path, password: str | None, encrypt_all: bool):
-        status = Adw.StatusPage(icon_name="document-save-symbolic", title=_("Lager sikkerhetskopi"),
-                                description=_("Du kan bruke maskinen som vanlig mens dette pågår."))
-        b = vbox(12)
-        bar = Gtk.ProgressBar(show_text=True)
-        current = label("", ("dim-label", "caption"), xalign=0.5, ellipsize=Pango.EllipsizeMode.MIDDLE)
-        cancel = pill(_("Avbryt"), suggested=False)
-        cancel.set_halign(Gtk.Align.CENTER)
-        cancel.set_margin_top(12)
-        b.append(bar)
-        b.append(current)
-        b.append(cancel)
-        status.set_child(Adw.Clamp(maximum_size=460, child=b))
-        pg = page(_("Sikkerhetskopi"), status)
-        pg.set_can_pop(False)
-        self.nav.push(pg)
+        view = ProgressView(_("Lager sikkerhetskopi"), _("Du kan bruke maskinen som vanlig mens dette pågår."),
+                            _("Avbryt"), lambda: setattr(self, "cancel_flag", True))
+        view.page.set_can_pop(False)
+        self.nav.push(view.page)
         self.busy, self.cancel_flag = True, False
-        cancel.connect("clicked", lambda *_a: setattr(self, "cancel_flag", True))
         last = [0.0]
 
         def progress(frac, text):
             if frac - last[0] >= 0.005 or frac >= 1:
                 last[0] = frac
-                GLib.idle_add(lambda: (bar.set_fraction(frac), current.set_label(text)) and False)
+                GLib.idle_add(lambda: view.update(frac, text) and False)
 
         def done(manifest, err):
             self.busy = False
@@ -781,7 +707,7 @@ class Window(Adw.ApplicationWindow):
 
     def _backup_done_page(self, dest: Path, manifest: dict) -> Adw.NavigationPage:
         status = Adw.StatusPage(icon_name="object-select-symbolic", title=_("Sikkerhetskopien er klar"))
-        status.add_css_class("success-status")
+        status.add_css_class("wp-success")
         status.set_description(GLib.markup_escape_text(
             f"{dest.name}\n" + _("{} i {}").format(fmt_size(dest.stat().st_size), tilde(dest.parent))))
         b = vbox(24)
@@ -993,8 +919,7 @@ class Window(Adw.ApplicationWindow):
                 if err:
                     self._error(_("Kunne ikke hente {}").format(node["name"]), str(err))
                     return
-                t = Adw.Toast(title=GLib.markup_escape_text(_("Lagt tilbake: {}").format(tilde(dest))),
-                              button_label=_("Vis"), timeout=8)
+                t = toast(_("Lagt tilbake: {}").format(tilde(dest)), timeout=8, button_label=_("Vis"))
                 t.connect("button-clicked", lambda *_a: Gtk.FileLauncher(file=Gio.File.new_for_path(str(dest)))
                           .open_containing_folder(self, None, None, None))
                 self.toasts.add_toast(t)

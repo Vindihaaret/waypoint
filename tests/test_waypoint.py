@@ -1812,6 +1812,42 @@ class UndefinedNameTests(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+class StyleTests(unittest.TestCase):
+    """Reglene for utseendet: farger på ett sted, tekst som følger tekststørrelsen, og samme navn i kode og stil."""
+
+    def setUp(self):
+        import re
+        self.css = re.sub(r"/\*.*?\*/", "", (ROOT / "waypoint/style.css").read_text(encoding="utf-8"), flags=re.S)
+        self.code = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "waypoint").glob("*.py")}
+
+    def test_text_follows_system_size(self):
+        self.assertNotRegex(self.css, r"font-size:\s*[\d.]+(px|pt)")
+
+    def test_colours_are_defined_once_and_used(self):
+        import re
+        defined = re.findall(r"@define-color (\w+) #[0-9A-Fa-f]{6};", self.css)
+        self.assertEqual(len(defined), len(set(defined)))
+        rest = re.sub(r"@define-color[^;]*;", "", self.css)
+        self.assertNotRegex(rest, r"#[0-9A-Fa-f]{3,8}\b")
+        self.assertEqual(set(re.findall(r"@(wp_\w+)", rest)), set(defined))
+
+    def test_live_dot_matches_tray(self):
+        from waypoint import tray
+        self.assertIn("@define-color wp_live #%02X%02X%02X;" % tray.DOT["running"], self.css)
+
+    def test_own_classes_match_code(self):
+        import re
+        styled = set(re.findall(r"\.((?:wp|waypoint)-[a-z-]+)", self.css))
+        used = set(re.findall(r'"((?:wp|waypoint)-[a-z-]+)"', "".join(self.code[f] for f in (
+            "app.py", "jobs_ui.py", "prefs.py", "storage_ui.py", "widgets.py"))))
+        self.assertEqual(styled, used)
+
+    def test_toasts_are_never_markup(self):
+        for name, text in self.code.items():
+            self.assertEqual(text.count("Adw.Toast("), 1 if name == "widgets.py" else 0, name)
+        self.assertIn("use_markup=False", self.code["widgets.py"])
+
+
 class TranslationTests(unittest.TestCase):
     def test_every_string_translated(self):
         sys.path.insert(0, str(ROOT / "tools"))

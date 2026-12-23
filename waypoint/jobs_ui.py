@@ -10,6 +10,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 from . import auto, repo as repo_mod, settings, tray
 from .i18n import N_, _
+from .widgets import ProgressView, bottom_bar, label, page, pill, scrolled, vbox
 
 PRESETS = [("all", N_("Alt")), ("files", N_("Bare personlige filer")),
            ("setup", N_("Bare oppsett og innstillinger"))]
@@ -97,7 +98,7 @@ class JobRow(Adw.PreferencesRow):
         self.chip.append(self.dot)
         self.chip.append(self.chip_label)
         self.bar = Gtk.ProgressBar(margin_top=6, visible=False)
-        self.bar.add_css_class("job-progress")
+        self.bar.add_css_class("wp-progress")
         for w in (self.title, self.sub, self.chip, self.bar):
             text.append(w)
         box.append(text)
@@ -186,7 +187,6 @@ class StatusBar(Gtk.Revealer):
         self.dismissed: set[str] = set()   # «jobb-id:started» som brukeren har skjult
         self.job_id: str | None = None
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=14, margin_end=8)
-        box.add_css_class("status-bar")
         box.append(Adw.Spinner(valign=Gtk.Align.CENTER))
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
         self.title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
@@ -237,22 +237,11 @@ class StatusBar(Gtk.Revealer):
 
 def progress_page(win, job_id: str, started_at: float | None = None) -> Adw.NavigationPage:
     """Følger én oppgave. started_at: når vinduet ba om kopien (for å se om den faktisk startet)."""
-    from .app import fmt_size, label, page, pill, tilde, vbox
+    from .app import fmt_size, tilde
     job = settings.job(job_id) or {"name": "?"}
-    status = Adw.StatusPage(icon_name="document-save-symbolic", title=job.get("name") or "?",
-                            description=_("Du kan lukke vinduet – kopien fortsetter i bakgrunnen."))
-    b = vbox(12)
-    bar = Gtk.ProgressBar(show_text=True)
-    current = label(_("Starter …"), ("dim-label", "caption"), xalign=0.5, ellipsize=Pango.EllipsizeMode.MIDDLE)
-    ok = pill(_("Tilbake til start"), suggested=False)
-    ok.set_halign(Gtk.Align.CENTER)
-    ok.set_margin_top(12)
-    ok.connect("clicked", lambda *_a: win.go_home())
-    b.append(bar)
-    b.append(current)
-    b.append(ok)
-    status.set_child(Adw.Clamp(maximum_size=460, child=b))
-    pg = page(_("Sikkerhetskopi"), status)
+    view = ProgressView(job.get("name") or "?", _("Du kan lukke vinduet – kopien fortsetter i bakgrunnen."),
+                        _("Tilbake til start"), win.go_home, text=_("Starter …"))
+    pg = view.page
 
     def attempted() -> bool:
         if started_at is None:
@@ -283,26 +272,20 @@ def progress_page(win, job_id: str, started_at: float | None = None) -> Adw.Navi
             return False
         st = settings.job_status(job_id)
         if st.get("state") == "running" or st.get("queued"):
-            bar.set_fraction(st.get("progress") or 0)
-            current.set_label(tilde(st.get("current") or "") or (_("I kø – starter når den andre kopien er ferdig")
-                                                                  if st.get("queued") else _("Forbereder …")))
+            view.update(st.get("progress") or 0,
+                        tilde(st.get("current") or "") or (_("I kø – starter når den andre kopien er ferdig")
+                                                           if st.get("queued") else _("Forbereder …")))
             return True
         if not attempted():
             if time.time() - started_at < 30:
                 return True
             st = {**st, "state": "error", "last_error": _("Sikkerhetskopien startet ikke. Prøv igjen.")}
-        bar.set_visible(False)
         if st.get("state") == "ok":
-            status.set_icon_name("object-select-symbolic")
-            status.add_css_class("success-status")
-            status.set_title(_("Sikkerhetskopien er lagret"))
-            current.set_label(_("{} nye eller endrede data · {} filer kontrollert").format(
-                fmt_size(st.get("last_added") or 0) or "0 B", st.get("last_files") or 0))
+            view.finish(True, _("Sikkerhetskopien er lagret"), _("{} nye eller endrede data · {} filer kontrollert")
+                        .format(fmt_size(st.get("last_added") or 0) or "0 B", st.get("last_files") or 0))
         else:
-            status.set_icon_name("dialog-warning-symbolic")
-            status.set_title(_("Sikkerhetskopien ble ikke tatt"))
-            current.set_label(st.get("last_error") or tray.state_text(st.get("state"), st) or "")
-        ok.add_css_class("suggested-action")
+            view.finish(False, _("Sikkerhetskopien ble ikke tatt"),
+                        st.get("last_error") or tray.state_text(st.get("state"), st) or "")
         state["done"] = True
         state["polling"] = False
         return False
@@ -314,7 +297,7 @@ def progress_page(win, job_id: str, started_at: float | None = None) -> Adw.Navi
 # ======================================================================= lage og redigere en oppgave
 
 def job_page(win, job: dict | None) -> Adw.NavigationPage:
-    from .app import bottom_bar, fmt_size, label, page, pill, scrolled, vbox
+    from .app import fmt_size
     is_new = job is None
     job = dict(job or new_job())
     box = vbox(24, 24)
